@@ -449,13 +449,74 @@ function PostCard({ post, onOpen, onDelete, onTagClick }) {
 }
 
 // ─── Login ────────────────────────────────────────────────────────────────────
+// ─── Firebase config — fill in your values from Firebase Console ──────────────
+// See README.md for setup instructions
+const FIREBASE_CONFIG = {
+  apiKey:            import.meta.env.VITE_FIREBASE_API_KEY,
+  authDomain:        import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId:         import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  storageBucket:     import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  appId:             import.meta.env.VITE_FIREBASE_APP_ID,
+};
+
+// Lazy-load Firebase so it doesn't break if env vars aren't set yet
+async function signInWithGoogle() {
+  const { initializeApp, getApps } = await import("firebase/app");
+  const { getAuth, signInWithPopup, GoogleAuthProvider } = await import("firebase/auth");
+  if (!getApps().length) initializeApp(FIREBASE_CONFIG);
+  const auth = getAuth();
+  const provider = new GoogleAuthProvider();
+  const result = await signInWithPopup(auth, provider);
+  const u = result.user;
+  return {
+    name:     u.displayName || u.email,
+    email:    u.email,
+    initials: (u.displayName||u.email||"?")[0].toUpperCase(),
+    photo:    u.photoURL || null,
+    uid:      u.uid,
+    provider: "google",
+  };
+}
+
+async function signOutGoogle() {
+  const { getApp } = await import("firebase/app");
+  const { getAuth, signOut } = await import("firebase/auth");
+  try { await signOut(getAuth(getApp())); } catch {}
+}
+
 function LoginScreen({ onLogin }) {
   const [loading, setLoading] = useState(false);
-  function handleGoogle() {
+  const [error,   setError]   = useState("");
+
+  const configured = !!(
+    import.meta.env.VITE_FIREBASE_API_KEY &&
+    import.meta.env.VITE_FIREBASE_AUTH_DOMAIN
+  );
+
+  async function handleGoogle() {
+    if (!configured) {
+      setError("Firebase is not configured yet. See README.md for setup instructions.");
+      return;
+    }
     setLoading(true);
-    setTimeout(()=>{ onLogin({name:"You",email:"you@gmail.com",initials:"Y",photo:null,provider:"google"}); setLoading(false); },1200);
+    setError("");
+    try {
+      const user = await signInWithGoogle();
+      onLogin(user);
+    } catch (err) {
+      if (err.code === "auth/popup-closed-by-user") {
+        setError("Sign-in cancelled.");
+      } else if (err.code === "auth/unauthorized-domain") {
+        setError("This domain isn't authorised in Firebase. Add it under Authentication → Settings → Authorised domains.");
+      } else {
+        setError(err.message || "Sign-in failed. Check your Firebase config.");
+      }
+    } finally {
+      setLoading(false);
+    }
   }
-  function handleDemo() { onLogin({name:"Demo User",email:"demo@yungtour.com",initials:"D",photo:null,provider:"demo"}); }
+
   return (
     <div className="login-page">
       <div className="login-card">
@@ -463,13 +524,21 @@ function LoginScreen({ onLogin }) {
         <p className="login-tagline">A personal corner of the internet</p>
         <div className="login-box">
           <h2 className="login-title">Welcome back</h2>
-          <p className="login-sub">Sign in to read, write, and manage your blog posts.</p>
+          <p className="login-sub">Sign in with your Google account to write and manage your blog.</p>
+          {!configured && (
+            <div style={{background:"#fffbeb",border:"1px solid #f59e0b",borderRadius:6,padding:"0.75rem 1rem",marginBottom:"1rem",fontSize:"0.8125rem",color:"#92400e",lineHeight:1.6}}>
+              <strong>Setup required:</strong> Add your Firebase credentials to a <code>.env.local</code> file. See <strong>README.md</strong> for step-by-step instructions.
+            </div>
+          )}
+          {error && (
+            <div style={{background:"#fee2e2",border:"1px solid #fca5a5",borderRadius:6,padding:"0.75rem 1rem",marginBottom:"1rem",fontSize:"0.8125rem",color:"#dc2626",lineHeight:1.6}}>
+              {error}
+            </div>
+          )}
           <button className="google-btn" onClick={handleGoogle} disabled={loading}>
-            <GoogleIcon/>{loading?"Signing in…":"Continue with Google"}
+            <GoogleIcon/>{loading ? "Signing in…" : "Continue with Google"}
           </button>
-          <div className="login-divider"><span>or</span></div>
-          <button className="demo-btn" onClick={handleDemo}>Try demo mode</button>
-          <p className="login-note">Your posts are saved to your account and accessible across sessions.</p>
+          <p className="login-note">Only you can sign in. Your posts are saved to your account.</p>
         </div>
       </div>
     </div>
@@ -763,7 +832,11 @@ export default function Blog() {
   useEffect(()=>{ if(!user||!storageReady||readOnly)return; window.storage.set("blog:posts",JSON.stringify(posts)).catch(()=>{}); },[posts,user,storageReady]);
   useEffect(()=>{ if(!user||!storageReady||readOnly)return; window.storage.set("blog:categories",JSON.stringify(categories)).catch(()=>{}); },[categories,user,storageReady]);
 
-  function logout() { setUser(null); setPage("home"); setActiveFilter("All"); setPosts([]); setCategories([...DEFAULT_CATEGORIES]); setStorageReady(false); }
+  function logout() {
+    signOutGoogle();
+    setUser(null); setPage("home"); setActiveFilter("All");
+    setPosts([]); setCategories([...DEFAULT_CATEGORIES]); setStorageReady(false);
+  }
   function openPost(post)  { setActivePost(post); setPage("post"); window.scrollTo(0,0); }
   function openTopic(cat)  { setActiveTopic(cat); setPage("topic"); window.scrollTo(0,0); }
   function goHome()        { setActiveTopic(null); setActiveFilter("All"); setPage("home"); setMenuOpen(false); }
